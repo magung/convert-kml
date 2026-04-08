@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GIS Converter - KML/KMZ & DXF</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        #map {
+            height: 400px;
+            z-index: 1;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto p-6">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-blue-700">Peta & CAD Converter</h1>
+            <p class="text-gray-600">Convert KML/KMZ to DXF or DXF to KML</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="bg-white p-6 rounded-xl shadow-md space-y-6">
+                <div>
+                    <h2 class="font-semibold mb-2 text-lg">Upload Data</h2>
+                    <label class="block text-sm font-medium text-gray-700">Pilih file (KML, KMZ, atau DXF)</label>
+                    <input type="file" id="fileInput" accept=".kml,.kmz,.dxf"
+                        class="mt-2 block w-full text-sm text-gray-500 border border-gray-300 rounded-lg cursor-pointer bg-gray-50 p-2">
+                </div>
+
+                <div class="space-y-3">
+                    <button onclick="handleConvert('to-dxf')"
+                        class="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition">Convert to
+                        DXF (AutoCAD)</button>
+                    <button onclick="handleConvert('to-kml')"
+                        class="w-full bg-green-600 text-white py-2 rounded-lg hover:bg-green-700 transition">Convert to
+                        KML (Google Earth)</button>
+                </div>
+
+                <div id="status" class="text-sm text-center font-medium"></div>
+            </div>
+
+            <div class="lg:col-span-2 bg-white p-2 rounded-xl shadow-md">
+                <div id="map" class="rounded-lg"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Init Map
+        const map = L.map('map').setView([-6.2000, 106.8166], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        let previewLayer = null;
+
+        document.getElementById('fileInput').addEventListener('change', async function(e) {
+            const file = e.target.files[0];
+            const status = document.getElementById('status');
+            
+            if (!file) {
+                if (previewLayer) { map.removeLayer(previewLayer); }
+                status.innerText = "";
+                return;
+            }
+            
+            status.innerText = "Loading preview diagram on map...";
+            status.className = "text-yellow-600";
+
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            try {
+                const response = await fetch('/preview', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (response.ok) {
+                    const geojson = await response.json();
+                    if (previewLayer) { map.removeLayer(previewLayer); }
+                    
+                    previewLayer = L.geoJSON(geojson, {
+                        style: function (feature) {
+                            return {color: "#ef4444", weight: 3};
+                        },
+                        pointToLayer: function(feature, latlng) {
+                            return L.circleMarker(latlng, {
+                                radius: 6,
+                                fillColor: "#ef4444",
+                                color: "#fff",
+                                weight: 1,
+                                opacity: 1,
+                                fillOpacity: 0.8
+                            });
+                        }
+                    }).addTo(map);
+                    
+                    if (previewLayer.getBounds) {
+                        try {
+                            const bounds = previewLayer.getBounds();
+                            if (bounds.isValid()) {
+                                map.fitBounds(bounds, { padding: [20, 20], maxZoom: 18 });
+                            }
+                        } catch(e) {}
+                    }
+                    
+                    status.innerText = "Preview loaded successfully!";
+                    status.className = "text-green-500 font-medium";
+                } else {
+                    status.innerText = "Tidak dapat memuat preview (mungkin format tidak didukung).";
+                    status.className = "text-red-500 font-medium";
+                }
+            } catch(err) {
+                console.error(err);
+                status.innerText = "Gagal memuat preview map.";
+                status.className = "text-red-500 font-medium";
+            }
+        });
+
+        async function handleConvert(type) {
+            const fileInput = document.getElementById('fileInput');
+            const status = document.getElementById('status');
+
+            if (!fileInput.files[0]) {
+                alert("Silakan pilih file terlebih dahulu!");
+                return;
+            }
+
+            status.innerText = "Processing...";
+            status.className = "text-blue-500 font-medium";
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+
+            try {
+                const response = await fetch(`/convert-${type}`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = type === 'to-dxf' ? "converted.dxf" : "converted.kml";
+                    document.body.appendChild(a);
+                    a.click();
+                    status.innerText = "Success! File downloaded.";
+                    status.className = "text-green-500 font-medium";
+                } else {
+                    const errText = await response.text();
+                    status.innerText = "Error: " + errText;
+                    status.className = "text-red-500 font-medium";
+                }
+            } catch (err) {
+                status.innerText = "Network Error";
+                status.className = "text-red-500 font-medium";
+            }
+        }
+    </script>
+</body>
+
+</html>
